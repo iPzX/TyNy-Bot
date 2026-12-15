@@ -39,6 +39,8 @@ If your VPN app only exposes a local proxy, set `PROXY_URL` (for example `socks5
 ## How it works
 
 `bot.py` receives messages (aiogram 3) and drops everyone who is not on the allow-list.
+In groups, it processes plain text only when it is a reply to the bot, and its answer
+is sent as a reply to that message.
 `agent.py` sends the conversation and the tool definitions in `tools.py` to the model.
 If the model asks for a tool, the agent runs it, sends the result back and repeats
 (at most `MAX_TOOL_STEPS` times) until the model gives a final answer.

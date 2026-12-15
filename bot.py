@@ -5,7 +5,7 @@ import time
 
 from aiogram import BaseMiddleware, Bot, Dispatcher, F
 from aiogram.client.session.aiohttp import AiohttpSession
-from aiogram.exceptions import TelegramForbiddenError
+from aiogram.exceptions import TelegramForbiddenError, TelegramServerError
 from aiogram.filters import Command, CommandStart
 from aiogram.types import Message
 from aiogram.utils.chat_action import ChatActionSender
@@ -71,6 +71,19 @@ async def reminder_loop(bot: Bot, store: Store) -> None:
         await asyncio.sleep(15)
 
 
+async def delete_webhook_with_retry(bot: Bot) -> None:
+    for attempt in range(3):
+        try:
+            await bot.delete_webhook(drop_pending_updates=True)
+            return
+        except TelegramServerError:
+            if attempt == 2:
+                raise
+            delay = attempt + 1
+            log.warning("Telegram server error while deleting webhook; retrying in %s second(s)", delay)
+            await asyncio.sleep(delay)
+
+
 def build_dispatcher(settings, agent: Agent, store: Store) -> Dispatcher:
     dp = Dispatcher()
     dp.message.outer_middleware(AllowedUsersOnly(settings.allowed_user_ids))
@@ -93,8 +106,17 @@ def build_dispatcher(settings, agent: Agent, store: Store) -> Dispatcher:
         store.reset(message.chat.id)
         await message.answer("حافظه‌ی این گفتگو پاک شد.")
 
+    @dp.message(Command("chatid"))
+    async def cmd_chatid(message: Message):
+        await message.answer(f"Group chat ID: {message.chat.id}")
+
     @dp.message(F.text & ~F.text.startswith("/"))
     async def on_text(message: Message):
+        if message.chat.type != "private":
+            reply = message.reply_to_message
+            if reply is None or reply.from_user is None or reply.from_user.id != message.bot.id:
+                return
+
         lock = locks.setdefault(message.chat.id, asyncio.Lock())
         async with lock:
             async with ChatActionSender.typing(bot=message.bot, chat_id=message.chat.id):
@@ -104,7 +126,7 @@ def build_dispatcher(settings, agent: Agent, store: Store) -> Dispatcher:
                     log.exception("agent error")
                     answer = "یه مشکلی پیش اومد (احتمالاً اتصال یا کلید API). دوباره امتحان کن."
             for chunk in split_message(answer):
-                await message.answer(chunk)
+                await message.reply(chunk)
 
     return dp
 
@@ -121,7 +143,7 @@ async def main() -> None:
 
     reminders = asyncio.create_task(reminder_loop(bot, store))
     try:
-        await bot.delete_webhook(drop_pending_updates=True)
+        await delete_webhook_with_retry(bot)
         log.info("bot started")
         await dp.start_polling(bot)
     finally:

@@ -1,4 +1,4 @@
-aiogram>=3.10
+aiogram>=3.10,<3.33
 aiohttp-socks
 openai>=1.40
 httpx[socks]
